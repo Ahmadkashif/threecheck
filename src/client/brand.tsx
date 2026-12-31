@@ -1,0 +1,3 @@
+/** Three slips in a stack with one tick through all of them. */
+export const Mark = () => <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect x="1" y="1" width="21" height="22" rx="2" fill="#f3b4c6" stroke="#0f3d2e" strokeWidth="2" /><rect x="5.500" y="5" width="21" height="22" rx="2" fill="#fff" stroke="#0f3d2e" strokeWidth="2" /><rect x="10" y="9" width="21" height="22" rx="2" fill="#0f3d2e" /><path d="M14.500 20.500l4.200 4.200 8-9.200" fill="none" stroke="#fff" strokeWidth="3.600" /></svg>;
+export const Brand = () => <span className="brand"><Mark /><span>Threecheck</span></span>;
