@@ -1,0 +1,21 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { NAMES } from "@/engine/data/names";
+import { RESULT } from "@/product/result";
+export const metadata: Metadata = { title: "Tests and limits", description: "How Threecheck reads a medicine line, how often it was right on lines it had not seen, and what it gets wrong." };
+export default function Page() {
+  return <div className="ruled"><h1>How it compares, and how often it is right</h1><p className="lead">Threecheck doesn&apos;t guess. When it can&apos;t read or compare something, it asks a person.</p>
+    <h2>What it compares</h2><p>For each medicine it reads the name, the kind of release, the dose each time, how often, the time of day, how it is given, how long, and whether it is only for when it is needed. Tablets count: four tablets of 25 mg are 100 mg. Two cards for the same medicine are added together, and you are asked to check that neither is old.</p>
+    <p>It says &ldquo;all say the same&rdquo; only when every part could be read and compared. Words it didn&apos;t use are shown, so you can read them yourself.</p>
+    <h2>Test one: reading a line</h2><p>We took lines from an open collection of sample medical reports, put some aside, and wrote down the right answer before running the reader. The simple reader looks for the first number with a unit and a common word for how often.</p>
+    <div className="wide" tabIndex={0} role="region" aria-label="Results of reading a line"><table><thead><tr><th>Lines not seen before</th><th>Threecheck right</th><th>Simple reader right</th></tr></thead><tbody><tr><td>First set, 123 lines</td><td>116</td><td>101</td></tr><tr><td>Second set, 100 lines</td><td>{RESULT.right}</td><td>{RESULT.simple}</td></tr></tbody></table></div>
+    <p>After the first set we fixed what it got wrong, then ran the second set once. In the second set, {RESULT.silent} of the 5 wrong answers came with no warning. The simple reader&apos;s 16 wrong answers all came with no warning. We wrote the answers ourselves, and nobody else has checked them.</p>
+    <h2>Test two: finding a change</h2><p>We took lines it read right, wrote each one as an order, a label and a chart in different words, and changed one thing in half of them: the dose, the number of tablets, how often, the medicine or the way it is given.</p>
+    <ul><li>{RESULT.changed} with a change: 85 called a difference, 2 called a question, and {RESULT.missed} passed as the same.</li><li>87 without a change: 71 passed as the same, 10 became a question, and 6 were called a difference. In 5 of those 6 our own rewriting had changed the line, so the program was right.</li><li>Comparing the words as they stand caught 80 of the 87 changes, but let only 18 of the 87 unchanged ones pass.</li></ul>
+    <p>We made these papers by computer. Real papers from a pharmacy will be messier, so expect more questions than this.</p>
+    <h2>Photos</h2><PhotoNote />
+    <h2>Medicine names</h2><p>It knows {NAMES.size} brand and generic names for common medicines in care homes. We checked nearly all of the brands against public encyclopedia pages. A name it doesn&apos;t know is compared letter by letter, and different names always become a question.</p>
+    <h2>What it doesn&apos;t do</h2><ul><li>Say which paper is right, or whether a dose is safe for the person</li><li>Check allergies, interactions or duplicate treatment</li><li>Read handwriting</li><li>Record that a dose was given</li><li>Follow a state&apos;s own rules for medication staff. Use your state&apos;s form where it asks for one.</li></ul>
+    <p>Found a line it reads wrong? <Link href="/contact">Send it to us</Link> without the person&apos;s name.</p></div>;
+}
+function PhotoNote() { return <p>Printed text is read in your browser with an open text reader called Tesseract. It makes mistakes with blur, shadows and curved bottles. That is why you must compare each line with the paper before it counts. On 108 made-up labels and orders, some tilted, blurred or in shadow, it read 140 of 140 lines right. An earlier round got 109 of 148, because labels that print the directions first lost them, and we fixed that. These papers were clean and flat, so expect real photos to do worse.</p>; }
