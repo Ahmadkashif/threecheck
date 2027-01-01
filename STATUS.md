@@ -1,6 +1,6 @@
 # Status of Threecheck, 2026-12-31
 
-114 unit and API tests and 16 browser tests pass. The browser tests walk the full journey at laptop and phone size (360 pixels) on a production build. A clean copy passed them too. There a backup was made and restored, and the Docker image was built, started and opened a sample. After that we changed one thing: a stored photo that belongs to a line can't be deleted on its own any more. For that we ran the unit and API tests again, 3 of them new, but not the browser tests.
+116 unit and API tests and 16 browser tests pass. The browser tests walk the full journey at laptop and phone size (360 pixels) on a production build. A clean copy passed them too. There a backup was made and restored, and the Docker image was built, started and opened a sample. After that we changed one thing: a stored photo that belongs to a line can't be deleted on its own any more. For that we ran the unit and API tests again, 3 of them new, but not the browser tests.
 
 | # | Criterion | State | Proof |
 |---|---|---|---|
