@@ -83,3 +83,26 @@ test("the sample fills every pile, and holds a signed check and a paper to open"
   const at = sheets.flatMap((s) => s.cards.map((c) => c.box)); expect(Object.fromEntries(["settle", "waiting", "done", "agree"].map((b) => [b, at.filter((x) => x === b).length]))).toEqual({ settle: 5, waiting: 1, done: 1, agree: 10 });
   expect(sheets.filter((s) => s.signed)).toHaveLength(2); expect(sheets.every((s) => s.cards.length)).toBe(true);
 });
+
+describe("a stop order for a name we don't know", () => {
+  const d = "10 mg by mouth daily", start = async () => { const p = await signUp(), id = await person(p, await home(p)); for (const s of ["order", "label", "chart"]) await add(p, id, s, [`Samplatine ${d}`, `Lisinopril ${d}`]); return { p, id, get: async () => Object.fromEntries((await see(p, id)).cards.map((c) => [c.name, c])) as Record<string, C> }; };
+  it("takes the place of the old order, blocks the signature, and ends under Stopped", async () => {
+    const { p, id, get } = await start(); expect(Object.values(await get()).map((c) => c.box)).toEqual(["agree", "agree"]);
+    expect((await add(p, id, "order", ["Discontinue Samplatine"])).replaced).toBe(1);
+    let c = await get(); expect(Object.keys(c).sort()).toEqual(["lisinopril", "samplatine"]); expect(c.samplatine!.box).toBe("settle"); expect(c.samplatine!.findings.map((f) => f.say)).toContain("The order says stop, and it is still on the chart."); expect(c.lisinopril!.box).toBe("agree");
+    expect((await p.post(`/api/people/${id}/sheets`, { print: (await see(p, id)).print })).status).toBe(409);
+    for (const s of ["label", "chart"]) await p.ok("PATCH", `/api/entries/${(await get()).samplatine!.lines[s]![0]!.id}`, { do: "end" });
+    c = await get(); expect([c.samplatine!.box, c.lisinopril!.box]).toEqual(["stopped", "agree"]); await p.ok("POST", `/api/people/${id}/sheets`, { print: (await see(p, id)).print });
+  });
+  it("leaves nothing green until the line says which one", async () => {
+    const { p, id, get } = await start(); await add(p, id, "order", ["Stop Otherbrand"]); let c = await get(); expect(Object.values(c).map((x) => x.box)).toEqual(["settle", "settle", "settle"]);
+    await p.ok("PATCH", `/api/entries/${c.otherbrand!.lines.order![0]!.id}`, { do: "fix", text: "Stop Lisinopril" }); c = await get(); expect(Object.keys(c).sort()).toEqual(["lisinopril", "samplatine"]); expect([c.lisinopril!.box, c.samplatine!.box]).toEqual(["settle", "agree"]);
+  });
+  it("keeps the status another system gave it, from the list to the signature", async () => {
+    const { p, id, get } = await start(), homeId = (await p.ok("GET", `/api/people/${id}`)).person.home_id, send = (text: string) => p.ok("POST", `/api/homes/${homeId}/lists`, { name: "chart.csv", source: "chart", mode: "change", rows: [{ person: "Jordan S.", text }] }), was = (await get()).samplatine!.lines.chart[0].text as string;
+    for (const status of ["Discontinued", "On hold", "Pending", "empty"]) { await send(`${was}, status: ${status}`); const c = (await get()).samplatine!; expect(c.box, status).toBe("settle"); expect(c.lines.chart[0].text).toContain(status); }
+    await send(`${was}, status: Active`); expect((await get()).samplatine!.box).toBe("agree");
+    await send(`${was}, status: Active, ends: 1/1/2020`); expect((await get()).samplatine!.box).toBe("settle");
+  });
+  it("counts in a list for the whole home too", async () => { const { p, id, get } = await start(), homeId = (await p.ok("GET", `/api/people/${id}`)).person.home_id; await p.ok("POST", `/api/homes/${homeId}/lists`, { name: "orders.csv", source: "order", mode: "change", rows: [{ person: "Jordan S.", text: "Samplatine discontinued" }] }); expect((await get()).samplatine!.box).toBe("settle"); });
+});

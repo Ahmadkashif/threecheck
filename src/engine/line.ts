@@ -3,6 +3,8 @@
  * It keeps every word it did not understand in `left`, so nothing is dropped in silence.
  */
 import { flat, NAMES, ORDERED } from "./data/names.ts";
+import { type Act, orderWords } from "./orders.ts";
+import { type Status, told } from "./status.ts";
 
 export type Qty = { n: number; hi?: number; unit: string };
 export type Step = {
@@ -24,6 +26,10 @@ export type Line = {
   text: string; name: string; key: string | null; one: boolean; release: string | null;
   strength: { n: number[]; unit: string; per?: Qty } | null;
   form: string | null; route: string | null; steps: Step[]; prn: boolean; reason: string | null; most: Qty | null;
+  /** What the line orders beside giving it. "unclear" is a condition or a "do not stop", which a person must read. */
+  act: Act | null;
+  /** The status another system gave it, when it came with one that we know. */
+  status?: Status;
   stop: boolean; hold: boolean; start: string | null; end: string | null; cautions: string[]; conflicts: string[]; left: string[];
 };
 
@@ -127,8 +133,8 @@ function amount(r: Rest, st: Step, form: string | null) {
 const FILL = /\b(?:take|give|use|apply|inhale|inject|instill|insert|place|chew|dissolve|drink|swallow|by|as|and|then|the|a|an|of|for|to|in|on|at|with|is|per|tablet|capsule|dose|doses|oral|route|directed|water|start|starting|tab|po|solution|suspension|syrup|liquid|sig|rx|total|times?|day|continues?|include|patient|he|she|takes?|taking|currently|also|usp|hcl|sod|pot|hbr|hydrochloride|sodium|only|until|finished|gone|all|mouth|x)\b|[^\w\s%]/g;
 
 export function readLine(text: string): Line {
-  const out: Line = { text: text.trim(), name: "", key: null, one: false, release: null, strength: null, form: null, route: null, steps: [], prn: false, reason: null, most: null, stop: false, hold: false, start: null, end: null, cautions: [], conflicts: [], left: [] };
-  const raw = ` ${text} `, r = new Rest(plain(text)); let m: RegExpExecArray | null;
+  const out: Line = { text: text.trim(), name: "", key: null, one: false, release: null, strength: null, form: null, route: null, steps: [], prn: false, reason: null, most: null, act: null, stop: false, hold: false, start: null, end: null, cautions: [], conflicts: [], left: [] };
+  const list = told(text), raw = ` ${list.text} `, r = new Rest(plain(list.text)); let m: RegExpExecArray | null;
   // Writing that is often misread. These are asked about, never quietly fixed.
   if (/\d\.0(?!\d)\s*(?:mg|mcg|g|ml|units?)?\b/i.test(raw)) out.cautions.push("A zero after the point, as in 1.0, can be misread as 10.");
   if (/(^|[^\d])\.\d/.test(raw)) out.cautions.push("No zero before the point, as in .5, can be misread as 5.");
@@ -137,19 +143,20 @@ export function readLine(text: string): Line {
   if (/\d\s*u\b/i.test(raw)) out.cautions.push("U for units can be misread as 0.");
   // Dates
   const iso = (d: RegExpExecArray, i: number) => { const y = Number(d[i + 2] ?? 0); return y ? `${y < 100 ? 2000 + y : y}-${d[i]!.padStart(2, "0")}-${d[i + 1]!.padStart(2, "0")}` : null; };
-  if ((m = r.take(/\b(?:until|through|thru|stop(?: on| date:?)?|end(?:s|ing)?(?: on| date:?)?) (\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})\b/))) out.end = iso(m, 1);
+  let stopDate = false; if ((m = r.take(/\b(?:until|through|thru|(?:stop|discontinued?|d\/c)(?: on| date:?| effective| as of)?|end(?:s|ing)?(?: on| date:?)?) (\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})\b/))) { out.end = iso(m, 1); stopDate = /^(?:stop|d)/.test(m[0]); }
   if ((m = r.take(/\b(?:start(?:ing|ed)?(?: on| date:?)?|from|on|effective) (\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})\b/))) out.start = iso(m, 1);
+  // The order word, apart from the name
+  const said = orderWords(r.s); r.s = said.text; out.act = said.act; out.stop = said.act === "stop"; out.hold = said.act === "hold"; out.conflicts.push(...said.say); r.take(/^\s*(?:new )?orders?\s*[:-]/);
   // The medicine
   const words = flat(r.s.replace(/(\d)\.(\d)/g, "$1p$2")), found = ORDERED.filter((n) => ` ${words} `.includes(` ${n} `)).map((n) => ({ n, at: ` ${words} `.indexOf(` ${n} `), k: NAMES.get(n)! })).sort((a, b) => a.at - b.at || b.n.length - a.n.length);
-  const first = found[0];
+  // "Stop Xyz while on warfarin" stops Xyz, which we don't know, and not warfarin.
+  const aimed = said.after ? found.filter((f) => ` ${flat(said.name)} `.includes(` ${f.n} `)) : found, first = aimed[0];
   if (first) {
     const same = found.filter((f) => f.k.key === first.k.key); out.key = first.k.key; out.one = same.some((f) => f.k.one); out.release = same.map((f) => f.k.release).find(Boolean) ?? null; out.name = first.n;
     for (const f of same) r.take(new RegExp(`\\b${f.n.split(" ").join("[^a-z0-9]+")}\\b`));
     const others = new Set(found.filter((f) => f.k.key !== first.k.key && !first.k.key.includes(f.k.key) && f.at >= first.at + first.n.length).map((f) => f.k.key)); if (others.size) out.conflicts.push(`This line also names ${[...others].join(" and ")}. Put one medicine on each line.`);
-  } else if ((m = /^[\s\W]*([a-z][a-z' /-]*?[a-z])(?=[\s,.:-]*(?:\d|\b(?:take|give|apply|po|by|q|qd|bid|tid|qid|qod|qhs|qam|qpm|daily|prn|tablet|capsule|inhale|inject|instill|insert|place)\b|$))/.exec(r.s))) { out.name = m[1]!.replace(/^(?:(?:the|patient|he|she|is|are|on|and|also|currently|taking|takes?|include[sd]?|medications?|remains|a|total|of)\s+)+/, "").trim(); r.s = r.s.replace(m[1]!, " "); }
+  } else if (said.act) { out.name = said.name; if (said.name) r.s = r.s.replace(said.name, " "); } else if ((m = /^[\s\W]*([a-z][a-z' /-]*?[a-z])(?=[\s,.:-]*(?:\d|\b(?:take|give|apply|po|by|q|qd|bid|tid|qid|qod|qhs|qam|qpm|daily|prn|tablet|capsule|inhale|inject|instill|insert|place)\b|$))/.exec(r.s))) { out.name = m[1]!.replace(/^(?:(?:the|patient|he|she|is|are|on|and|also|currently|taking|takes?|include[sd]?|medications?|remains|a|total|of|start(?:ing)?|begin|new|orders?|add|resume|restart|continues?|give)[\s:,-]+)+/, "").trim(); r.s = r.s.replace(m[1]!, " "); }
   const releases = RELEASE.filter(([, re]) => r.take(re)).map(([k]) => k); if (releases[0]) out.release = releases.find((x) => x !== "ER") ?? releases[0];
-  if (r.take(/\b(?:discontinued?|d\/c'?d?|dc'?d|stop(?:ped)?|cease)\b/)) out.stop = true;
-  if (r.take(/\b(?:hold|on hold)\b/)) out.hold = true;
   r.take(/\b(?:dispense|disp|qty|quantity)[: ]*#? ?\d+(?: ?(?:tablet|capsule|ml))?\b|# ?\d+(?: ?\w+)? ?month ?supply|# ?\d+\b/); r.take(/\b(?:with )?\d+ refills?\b|\brefills?(?: x)?[: ]*\d*(?: ?(?:year|months?))?\b/);
   if (/\bthen (?:only )?(?:as needed|prn|if needed)\b/.test(r.s)) out.conflicts.push("It changes to only when needed part of the way. Compare it by eye.");
   // At most
@@ -176,7 +183,7 @@ export function readLine(text: string): Line {
     const st = step(t); amount(t, st, out.form); out.steps.push(st); rest.push(t.s);
   }
   // A weight in a later step belongs to that step. With one weight on the whole line it is the dose.
-  const s = out.strength, both = new RegExp(`${N} (?:mg|mcg|g|meq) ?[,=-]? ?${N} (?:ml|tsp|tbsp)\\b`).test(plain(text)); // "750 mg (7.5 mL)" is one dose said twice
+  const s = out.strength, both = new RegExp(`${N} (?:mg|mcg|g|meq) ?[,=-]? ?${N} (?:ml|tsp|tbsp)\\b`).test(plain(list.text)); // "750 mg (7.5 mL)" is one dose said twice
   for (const [i, st] of out.steps.entries()) {
     if (!st.mass && i > 0 && (m = new RegExp(`(${N}) ?(mg|mcg|g|meq|units)\\b`).exec(rest[rest.length - out.steps.length + i] ?? ""))) { const [n, u] = toMg(Number(m[1]), m[2]!); st.mass = { n: [round(n)], unit: u }; rest[rest.length - out.steps.length + i] = rest[rest.length - out.steps.length + i]!.replace(m[0], " "); }
     if (s && st.count?.n && st.count.unit !== "dose" && s.unit !== "%") {
@@ -184,6 +191,12 @@ export function readLine(text: string): Line {
       if (Number.isFinite(by)) { const worked = times(st.count.n); if (st.mass && !st.mass.hi && s.n.length === 1 && s.unit === st.mass.unit && Math.abs(worked[0]! - st.mass.n[0]!) > 1e-6 && Math.abs(st.mass.n[0]! - s.n[0]!) > 1e-6) out.conflicts.push(`The line disagrees with itself: ${st.count.n} ${st.count.unit} of ${s.n[0]} ${s.unit} is ${worked[0]} ${s.unit}, not ${st.mass.n[0]} ${s.unit}.`); st.mass = { n: worked, unit: s.unit, ...(st.count.hi ? { hi: times(st.count.hi) } : {}) }; }
     } else if (s && !st.mass && !s.per && s.unit !== "%") st.mass = { n: [...s.n], unit: s.unit };
   }
+  // "Stop 1/5/2027: Xyz", with no dose, is a stop order and not the end of a dose.
+  if (stopDate && !out.strength && out.steps.every((s) => !s.count && !s.mass && !s.perDay)) { out.stop = true; out.act = "stop"; }
+  // What the other system says about it: in use, stopped or on hold, and until when.
+  out.conflicts.push(...list.say); if (list.is) out.status = list.is;
+  if (list.is === "stop") { out.stop = true; out.hold = false; out.act = "stop"; } else if (list.is === "hold" && !out.stop) { out.hold = true; out.act = "hold"; } else if (list.is === "active" && out.stop) out.conflicts.push("Its status says it is in use, and its words say stop.");
+  if (list.end) { if (out.end && out.end !== list.end) out.conflicts.push(`It gives two days to end: ${out.end} and ${list.end}.`); out.end = out.end && out.end < list.end ? out.end : list.end; }
   out.left = [...new Set(rest.join(" ").replace(FILL, " ").split(/\s+/).filter((w) => w && (w !== "q" || out.steps.some((s) => !s.perDay))))];
   return out;
 }

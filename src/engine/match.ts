@@ -5,6 +5,7 @@
 import { flat, NAMES } from "./data/names.ts";
 import { clockWords } from "./rounds.ts";
 import { type Line, round, type Step } from "./line.ts";
+import { alike, makePlacer, rowNames } from "./place.ts";
 
 export type Source = "order" | "label" | "chart";
 export type State = "agree" | "ask" | "mismatch";
@@ -109,21 +110,27 @@ export function pairUp(a: Line, b: Line): [Part, Pair][] {
   const eye = (r: string) => /eye$/.test(r); out.push(["route", a.route && b.route ? (a.route === b.route ? same : eye(a.route) && eye(b.route) && [a.route, b.route].includes("eye") ? ask("Only one of them says which eye.") : off(`${cap(a.route)} is not ${b.route}.`)) : (a.route ?? b.route ?? "mouth") === "mouth" ? same : ask(`Only one of them says how it is given: ${a.route ?? b.route}.`)]);
   const long = (l: Line) => l.steps.some((s) => s.days), runs = (l: Line) => l.steps.map((s) => s.days ?? 0).join();
   if (long(a) && long(b)) { if (runs(a) !== runs(b)) out.push(["length", off("They run for a different number of days.")]); } else if (long(a) !== long(b) && !(a.end || b.end)) out.push(["length", ask(`Only one of them says how long: ${(long(a) ? a : b).steps.map((s) => s.days).filter(Boolean).join(", then ")} days.`)]);
-  if (a.end && b.end && a.end !== b.end) out.push(["length", off(`They stop on different days: ${a.end} and ${b.end}.`)]);
+  if (a.end && b.end && a.end !== b.end) out.push(["length", off(`They stop on different days: ${a.end} and ${b.end}.`)]); else if (!a.end !== !b.end) out.push(["length", ask(`Only one of them says when it ends: ${a.end ?? b.end}.`)]);
   return out;
 }
 
 const worst = (l: State[]): State => (l.includes("mismatch") ? "mismatch" : l.includes("ask") ? "ask" : "agree");
 /** `none`: papers this person has nothing from yet, so nothing on them can be called missing. */
-export function matchRow(have: Record<Source, Line[]>, none: Source[] = []): Omit<Row, "key" | "name"> {
-  const findings: Finding[] = [], on = SOURCES.filter((s) => have[s].length), one = Object.fromEntries(on.map((s) => [s, join(have[s])])) as Record<Source, Line>;
+export function matchRow(have: Record<Source, Line[]>, none: Source[] = [], { today, also = [] }: { today?: string; also?: Finding[] } = {}): Omit<Row, "key" | "name"> {
+  const findings: Finding[] = [...also], on = SOURCES.filter((s) => have[s].length), one = Object.fromEntries(on.map((s) => [s, join(have[s])])) as Record<Source, Line>;
   for (const s of on) {
     for (const c of new Set(one[s].conflicts)) findings.push({ part: "words", state: "ask", say: `${CALLED[s]}: ${c}` });
     if (one[s].left.length) findings.push({ part: "words", state: "ask", say: `${CALLED[s]} has words we didn't use: ${one[s].left.join(", ")}. Read them yourself.` });
+    for (const w of ["stop", "hold"] as const) if (have[s].some((l) => l[w]) && !have[s].every((l) => l[w])) findings.push({ part: "stop", state: "mismatch", say: `${CALLED[s]} has one entry that says ${w} and another that doesn't. Take out the one that is old.` });
     if (have[s].length > 1) findings.push({ part: "words", state: "ask", say: `${CALLED[s]} has ${have[s].length} entries for this medicine. We added them together. Check that none is old.` });
   }
   if (!one.order) { if (!none.includes("order")) findings.push({ part: "missing", state: "mismatch", say: "There is no order for it." }); }
   else if (!one.order.stop) { if (!one.label && !none.includes("label")) findings.push({ part: "missing", state: "mismatch", say: "The pharmacy hasn't sent it, or its label isn't here." }); if (!one.chart && !none.includes("chart")) findings.push({ part: "missing", state: "mismatch", say: "It isn't on the chart, so it may be missed." }); }
+  if (one.order?.stop && one.label && !one.label.stop) findings.push({ part: "stop", state: "mismatch", say: "The order says stop, and the pharmacy's label is still here." });
+  const over = on.map((s) => one[s].end).filter((d): d is string => !!d).sort()[0];
+  if (today && over && over < today && one.chart && !one.chart.stop && !one.order?.stop) findings.push({ part: "length", state: "mismatch", say: `It was to end on ${over}, and it is still on the chart.` });
+  // A medicine marked as stopped on a day that is still to come may have to be given until then.
+  for (const s of on) for (const l of have[s]) if (today && l.status === "stop" && l.end && l.end > today) findings.push({ part: "stop", state: "ask", say: `${CALLED[s]} marks it as stopped, and the day it ends is ${l.end}. Ask whether it is given until then.` });
   const pairs: [Source, Source][] = [["order", "label"], ["order", "chart"], ["label", "chart"]];
   for (const [a, b] of pairs) {
     if (!one[a] || !one[b] || (a === "label" && one.order)) continue;
@@ -135,13 +142,31 @@ export function matchRow(have: Record<Source, Line[]>, none: Source[] = []): Omi
   return { state: worst(list.map((f) => f.state)), findings: list.sort((a, b) => Number(b.state === "mismatch") - Number(a.state === "mismatch")), have };
 }
 
-/** All of one person's medicines, worst first. */
-export function matchPerson(lists: Record<Source, Line[]>): Row[] {
-  const rows = new Map<string, Record<Source, Line[]>>(), id = (l: Line) => l.key ?? `? ${flat(l.name)}`;
-  for (const s of SOURCES) for (const l of lists[s]) { const k = id(l); if (!rows.has(k)) rows.set(k, { order: [], label: [], chart: [] }); rows.get(k)![s].push(l); }
+const SAYS = { stop: "An order to stop something", hold: "An order to hold something", change: "An order to change a dose", unclear: "An order about stopping or holding something" };
+/** `today`: the date at the home. `past`: lines that are no longer in use, so that a stop order for a medicine already taken off the papers is known. */
+export function matchPerson(lists: Record<Source, Line[]>, { today, past }: { today?: string; past?: () => Line[] } = {}): Row[] {
+  const rows = new Map<string, Record<Source, Line[]>>(), place = makePlacer(SOURCES.flatMap((s) => lists[s])), also = new Map<string, Finding[]>();
+  for (const s of SOURCES) for (const l of lists[s]) { const k = place(l); if (!rows.has(k)) rows.set(k, { order: [], label: [], chart: [] }); rows.get(k)![s].push(l); }
+  const note = (k: string, say: string, state: State = "ask") => { const l = also.get(k) ?? []; l.push({ part: "stop", state, say }); also.set(k, l); };
+  for (const l of lists.order) {
+    const own = place(l), here = rows.get(own)!, text = l.text.length > 90 ? `${l.text.slice(0, 90)}...` : l.text, others = [...rows].filter(([k]) => k !== own), near = others.filter(([k, have]) => (!l.key || k.startsWith("? ")) && SOURCES.some((s) => have[s].some((x) => alike(l, x, k))));
+    if (!l.act) {
+      // A new order for a name we don't know, close to one that is already here, may be the same medicine.
+      if (SOURCES.some((s) => s !== "order" && lists[s].length && !here[s].length)) for (const [k] of l.name || l.key ? near : others) note(k, !l.name ? `An order has no name that we could read: \u201c${text}\u201d. Check whether it is about this one.` : `Another order has a name much like this one: \u201c${text}\u201d. Check whether it is the same medicine.`);
+      continue;
+    }
+    const named = others.filter(([k, have]) => rowNames(k, have).some((n) => ` ${flat(l.text)} `.includes(` ${n} `)));
+    for (const [k] of named) note(k, `An order line says ${l.act === "unclear" ? "something about stopping or holding" : l.act} and names this medicine too: \u201c${text}\u201d. Read it yourself, and write one medicine on each line.`, "mismatch");
+    if (here.label.length || here.chart.length || here.order.some((x) => !x.act) || past?.().some((x) => !x.act && (x.key ?? `? ${flat(x.name)}`) === own)) continue;
+    // Nobody can tell which medicine it is about. Those it may be about don't stay green. A name we know can only be one that is written in a way we don't know.
+    const may = near.length ? near : others.filter(([k]) => !l.key || k.startsWith("? "));
+    if (!may.length && l.key) continue;
+    note(own, l.name ? `The order names a medicine that isn't on the label or the chart. It may be there under another name.` : "The order doesn't say which medicine, or we couldn't read it.");
+    for (const [k] of may) if (!named.some(([n]) => n === k)) note(k, `${SAYS[l.act]} may be about this one: \u201c${text}\u201d. We can't match its name. Correct that line, or take it out of use if it is done.`);
+  }
   // "metoprolol" with no salt named goes beside the one that names it, so the salt gets asked about.
-  for (const [k, have] of rows) for (const [l, other] of rows) if (k !== l && l.startsWith(`${k} `) && !NAMES.has(l.slice(k.length + 1)) && SOURCES.every((s) => !have[s].length || !other[s].length)) { for (const s of SOURCES) other[s].push(...have[s]); rows.delete(k); break; }
-  const order: State[] = ["mismatch", "ask", "agree"], none = SOURCES.filter((s) => !lists[s].length), out = [...rows].map(([key, have]): Row => ({ key, name: key.replace(/^\? /, ""), ...matchRow(have, none) }));
+  for (const [k, have] of rows) for (const [l, other] of rows) if (k !== l && l.startsWith(`${k} `) && !NAMES.has(l.slice(k.length + 1)) && SOURCES.every((s) => !have[s].length || !other[s].length)) { for (const s of SOURCES) other[s].push(...have[s]); if (also.has(k)) also.set(l, [...(also.get(l) ?? []), ...also.get(k)!]); rows.delete(k); break; }
+  const order: State[] = ["mismatch", "ask", "agree"], none = SOURCES.filter((s) => !lists[s].length), out = [...rows].map(([key, have]): Row => ({ key, name: key.replace(/^\? /, ""), ...matchRow(have, none, { today, also: also.get(key) }) }));
   // An ordered medicine is missing from a paper, and that paper has another one nobody ordered at the same dose. It may be there by mistake.
   for (const a of out) for (const b of out) for (const s of ["label", "chart"] as const) if (a !== b && a.have.order.length === 1 && !a.have.order[0]!.stop && !a.have[s].length && !b.have.order.length && b.have[s].length === 1 && pairUp(a.have.order[0]!, b.have[s][0]!).every(([part, p]) => part === "medicine" || p.state === "agree")) a.findings.unshift({ part: "medicine", state: "mismatch", say: `${CALLED[s]} has ${b.name} at this dose, and nobody ordered that. Ask whether it is there instead of ${a.name}.` });
   return out.sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.name.localeCompare(b.name));

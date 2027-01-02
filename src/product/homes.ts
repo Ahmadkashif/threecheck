@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { doseWords, matchPerson, oftenWords, type Row, type Source, SOURCES, whenWords } from "../engine/match.ts";
-import { flat } from "../engine/data/names.ts";
 import { type Line, readLine } from "../engine/line.ts";
-import { clockWords, minuteAt, nextRound } from "../engine/rounds.ts";
+import { makePlacer } from "../engine/place.ts";
+import { clockWords, dayAt, minuteAt, nextRound } from "../engine/rounds.ts";
 import { db } from "../server/db.ts";
 import { sendMail } from "../server/email.ts";
 import { env } from "../server/env.ts";
@@ -43,24 +43,24 @@ export function changePerson(ws: Desk, id: string, g: Partial<NewPerson> & Omit<
 }
 export function removePerson(ws: Desk, id: string) { const p = ws.data.remove<PersonRow>("person", id, "That person"); ws.record("person.deleted", p.name); return { homeId: p.home_id }; }
 
-const idOf = (l: Line) => l.key ?? `? ${flat(l.name)}`;
 const hash = (s: string) => createHash("sha256").update(s).digest("base64url").slice(0, 24);
 const inOrder = (rows: { text: string }[]) => rows.map((r) => r.text).sort();
 
-function cardsFrom(entries: EntryRow[], decisions: DecisionRow[], home: HomeRow, at: number): Card[] {
+function cardsFrom(entries: EntryRow[], decisions: DecisionRow[], home: HomeRow, at: number, today: string, past: () => Line[]): Card[] {
   const by = Object.fromEntries(SOURCES.map((s) => [s, entries.filter((e) => e.source === s)])) as Record<Source, EntryRow[]>;
   const lists = Object.fromEntries(SOURCES.map((s) => [s, by[s].map((e) => ({ ...read(e.text), id: e.id }))])) as Record<Source, (Line & { id: string })[]>, rounds = roundsOf(home);
-  return matchPerson(lists).map((r: Row): Card => {
+  return matchPerson(lists, { today, past }).map((r: Row): Card => {
     const rows = Object.fromEntries(SOURCES.map((s) => [s, (r.have[s] as (Line & { id: string })[]).map((l) => by[s].find((e) => e.id === l.id)!)])) as Record<Source, EntryRow[]>;
     const lines = Object.fromEntries(SOURCES.map((s) => [s, rows[s].map((e) => { const l = read(e.text), j = (f: (x: Line["steps"][number]) => string) => [...new Set(l.steps.map(f))].join(", then "); return { id: e.id, text: e.text, file: e.file_id, at: e.created_at, by: e.by_name, dose: l.stop ? "Stop" : j(doseWords), often: l.stop ? "" : j(oftenWords), when: l.stop ? "" : j(whenWords), more: [l.release, l.route === "mouth" ? "by mouth" : l.route, l.prn ? `only when needed${l.reason ? ` for ${l.reason}` : ""}` : "", l.hold ? "on hold" : ""].filter(Boolean).join(", "), cautions: l.cautions }; })])) as Card["lines"];
     // The findings are part of it, so a better reader later on also opens the question again.
     const print = hash(JSON.stringify([SOURCES.map((s) => inOrder(rows[s])), r.state, r.findings.map((f) => f.say)])), decision = decisions.find((d) => d.medicine === r.key && d.print === print) ?? null;
-    const ended = !lines.label.length && !lines.chart.length && rows.order.every((e) => read(e.text).stop), clocks = r.have.chart.flatMap((l) => l.steps.flatMap((s) => s.clock)), prn = r.have.order.concat(r.have.chart).some((l) => l.prn);
+    const ended = !lines.label.length && !lines.chart.length && rows.order.every((e) => read(e.text).stop) && !r.findings.some((f) => f.part === "stop"), clocks = r.have.chart.flatMap((l) => l.steps.flatMap((s) => s.clock)), prn = r.have.order.concat(r.have.chart).some((l) => l.prn);
     const box = ended ? "stopped" : r.state === "agree" ? "agree" : !decision ? "settle" : decision.how === "fine" ? "done" : "waiting";
     return { key: r.key, name: r.name, state: r.state, findings: r.findings, print, lines, decision, box, next: prn && !clocks.length ? null : nextRound(clocks.length ? clocks : rounds, at) };
   });
 }
 
+const ended = (ws: Read, personId: string) => ws.data.list<EntryRow>("entry", { where: { person_id: personId }, limit: ALL }).filter((e) => e.ended_at).map((e) => read(e.text));
 export type Sheet = { person: PersonRow; home: HomeRow; cards: Card[]; print: string; signed: SheetRow | null; missing: Source[] };
 /** Everything about these people, worked out from the lines as they stand now. */
 export function sheets(ws: Read, { homeId, personId }: { homeId?: string; personId?: string } = {}): Sheet[] {
@@ -69,7 +69,7 @@ export function sheets(ws: Read, { homeId, personId }: { homeId?: string; person
   const entries = group(ws.data.list<EntryRow>("entry", { limit: ALL, where: { ...one.where, ended_at: null } })), decisions = group(ws.data.list<DecisionRow>("decision", { desc: true, limit: ALL, where: { ...one.where, undone_at: null } }));
   const last = new Map((db().prepare(`select * from sheet where workspace_id = ? ${personId ? "and person_id = ?" : ""} order by created_at`).all(...(personId ? [ws.id, personId] : [ws.id])) as SheetRow[]).map((s) => [s.person_id, s]));
   return people.map((person) => {
-    const home = homes.get(person.home_id)!, mine = entries.get(person.id) ?? [], cards = cardsFrom(mine, decisions.get(person.id) ?? [], home, minuteAt(home.zone)), print = hash(cards.map((c) => c.print).sort().join()), s = last.get(person.id);
+    const home = homes.get(person.home_id)!, mine = entries.get(person.id) ?? [], cards = cardsFrom(mine, decisions.get(person.id) ?? [], home, minuteAt(home.zone), dayAt(home.zone), () => ended(ws, person.id)), print = hash(cards.map((c) => c.print).sort().join()), s = last.get(person.id);
     return { person, home, cards, print, signed: s && s.print === print ? s : null, missing: SOURCES.filter((x) => !mine.some((e) => e.source === x)) };
   });
 }
@@ -90,8 +90,8 @@ async function tell(ws: Desk, home: HomeRow, path: string, before: number, after
 }
 const end = (ws: Desk, ids: string[]) => { const t = now(); for (const id of ids) ws.data.update("entry", id, { ended_at: t }); };
 function put(ws: Desk, personId: string, source: Source, lines: string[], mode: NewEntries["mode"], fileId: string | null) {
-  const old = ws.data.list<EntryRow>("entry", { where: { person_id: personId, source, ended_at: null }, limit: ALL }), keys = new Set(lines.map((t) => idOf(read(t))));
-  const gone = mode === "all" ? old : mode === "beside" ? [] : old.filter((e) => keys.has(idOf(read(e.text))));
+  const old = ws.data.list<EntryRow>("entry", { where: { person_id: personId, source, ended_at: null }, limit: ALL }), all = ws.data.list<EntryRow>("entry", { where: { person_id: personId, ended_at: null }, limit: ALL }), place = makePlacer([...all.map((e) => read(e.text)), ...lines.map(read)]), keys = new Set(lines.map((t) => place(read(t))));
+  const gone = mode === "all" ? old : mode === "beside" ? [] : old.filter((e) => keys.has(place(read(e.text))));
   end(ws, gone.map((e) => e.id));
   for (const text of new Set(lines)) ws.data.insert("entry", { person_id: personId, source, text, file_id: fileId, by_name: ws.userName });
   return gone.length;
