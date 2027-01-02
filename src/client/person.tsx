@@ -13,8 +13,9 @@ const EXAMPLE: Record<Source, string> = { order: "Lamotrigine 100 mg PO BID", la
 
 function Reads({ text }: { text: string }) {
   const l = useMemo(() => readLine(text), [text]), all = (f: (s: (typeof l.steps)[number]) => string) => [...new Set(l.steps.map(f))].join(", then ");
-  const facts: [string, string][] = l.stop ? [["Medicine", l.name || "not read"], ["Dose", "stop"]] : [["Medicine", l.key ? (l.key === l.name.toLowerCase() ? l.key : `${l.name}, which is ${l.key}`) : l.name ? `${l.name}, a name we don't know` : "not read"], ["Dose", all(doseWords)], ["How often", all(oftenWords) + (l.prn ? ", when needed" : "")], ["When", all(whenWords)]];
-  return <li><dl>{facts.map(([k, v]) => <div key={k} data-ask={/^not (?:said|read)$|no unit|don't know/.test(v) && k !== "When" ? "" : undefined}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>{l.cautions.length > 0 && <p className="note">{l.cautions.join(" ")}</p>}</li>;
+  const medicine: [string, string] = ["Medicine", l.key ? (l.key === l.name.toLowerCase() ? l.key : `${l.name}, which is ${l.key}`) : l.name ? `${l.name}, a name we don't know` : "not read"];
+  const facts: [string, string][] = l.stop ? [medicine, ["Dose", "stop"]] : [medicine, ...(l.hold ? [["Order", "hold"]] as [string, string][] : l.act === "unclear" ? [["Order", "about stopping or holding, not said plainly"]] as [string, string][] : []), ["Dose", all(doseWords)], ["How often", all(oftenWords) + (l.prn ? ", when needed" : "")], ["When", all(whenWords)]];
+  return <li><dl>{facts.map(([k, v]) => <div key={k} data-ask={/^not (?:said|read)$|no unit|don't know|not said plainly/.test(v) && k !== "When" ? "" : undefined}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>{l.cautions.length > 0 && <p className="note">{l.cautions.join(" ")}</p>}</li>;
 }
 export function PaperForm({ personId, first }: { personId: string; first: Source }) {
   const [source, setSource] = useState<Source>(first), [text, setText] = useState(""), [file, setFile] = useState<File | null>(null), [url, setUrl] = useState(""), [say, setSay] = useState(""), [share, setShare] = useState<number | null>(null), [skipped, setSkipped] = useState<string[]>([]), [wrong, setWrong] = useState("");

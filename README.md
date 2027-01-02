@@ -47,7 +47,7 @@ Copy `.env.example` to `.env`. Everything is optional on your own computer. In p
 
 ## How it works
 
-- `src/engine/` has no framework code. `line.ts` reads one medicine line, `match.ts` compares the three papers, `intake.ts` finds medicine lines in a page or a CSV file, `rounds.ts` counts down to the next round, and `data/names.ts` holds the medicine names.
+- `src/engine/` has no framework code. `line.ts` reads one medicine line, `orders.ts` finds the words that stop, hold or change a medicine, `place.ts` finds which medicine an unknown name belongs to, `status.ts` reads the status and the end day in an export, `match.ts` compares the three papers, `intake.ts` finds medicine lines in a page or a CSV file, `rounds.ts` counts down to the next round, and `data/names.ts` holds the medicine names.
 - `src/product/` stores homes, people and lines, and makes the question page and the signed check.
 - `src/server/` is the account and workspace code.
 - Photos and PDFs are read in the browser with Tesseract and pdf.js. Both are served by this app, so no picture goes to another company to be read.
@@ -92,6 +92,7 @@ Read these with care:
 
 - Printed text only. Handwritten orders have to be typed. HEIC photos can't be opened.
 - It knows common medicines. An unknown name is compared by its letters.
+- A status word it doesn't know, in an export, is asked about. Single letters such as "A" or "D" are too.
 - It doesn't check allergies, interactions, duplicate treatment or safe amounts.
 - It doesn't follow any state's own rules for medication staff or for reporting errors.
 - Lists go in and out as CSV. There is no direct link to a pharmacy or chart system.

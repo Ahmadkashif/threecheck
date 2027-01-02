@@ -1,6 +1,24 @@
-# Status of Threecheck, 2026-12-31
+# Status of Threecheck, 2027-01-02
 
-116 unit and API tests and 16 browser tests pass. The browser tests walk the full journey at laptop and phone size (360 pixels) on a production build. A clean copy passed them too. There a backup was made and restored, and the Docker image was built, started and opened a sample. After that we changed one thing: a stored photo that belongs to a line can't be deleted on its own any more. For that we ran the unit and API tests again, 3 of them new, but not the browser tests.
+375 unit and API tests and 20 browser tests pass. In the last full browser run the new status test failed at both sizes, because the test itself picked a link by a name that four links share. We corrected the test, not the app, and ran that test again at both sizes: it passed.
+
+The last change, on January 2, 2027, reads the status and the end day that a chart or pharmacy export gives for each medicine:
+- A status column and an end date column are found and can be changed by hand. Active, stopped and on hold are told apart.
+- A status we don't know, such as "Pending", or an empty one is asked about. It is never taken as active.
+- An end day that has passed counts as stopped. One we can't read, or that disagrees with the status, is asked about.
+- The preview counts what is stopped and on hold, and names the columns it doesn't read.
+- An export that holds both the stopped old dose and the new one is still flagged, and asks you to take out the old line.
+
+The change before that, the same day, was about stop orders:
+- An order to stop, hold or change a dose is now read apart from the medicine's name, before or after it. Until then, "Discontinue" with a name we don't know was read as a new medicine, and the stopped one stayed at "All say the same".
+- If it isn't certain which medicine an order is about, every medicine it may mean has to be settled.
+- "Hold if", "do not stop" and "then stop" are asked about. They are no longer read as a plain stop.
+- A pharmacy label that is still here after a stop order is shown, and so is a last day that has passed or that only one paper gives.
+- On a photo, a stop order with an unknown name is kept, wherever the word stands.
+
+`tests/unit/orders.test.ts` holds about 160 such lines, all made up by us. Wordings outside them can still be misread, so the reader shows words it didn't use.
+
+Before those changes, the browser tests walked the full journey at laptop and phone size (360 pixels) on a production build. A clean copy passed them too. There a backup was made and restored, and the Docker image was built, started and opened a sample. After that we changed one thing: a stored photo that belongs to a line can't be deleted on its own any more. For that we ran the unit and API tests again, 3 of them new, but not the browser tests.
 
 | # | Criterion | State | Proof |
 |---|---|---|---|

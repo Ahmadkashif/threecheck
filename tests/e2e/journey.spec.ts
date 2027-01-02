@@ -63,6 +63,20 @@ test("a changed dose is found, asked about, corrected and signed", async ({ page
   expect(errors).toEqual([]);
 });
 
+test("an order to stop a medicine whose name we don't know is not missed", async ({ page }) => {
+  const errors = errorsOn(page); await signUp(page); await addHome(page); await addPerson(page, "Jordan S."); const d = "10 mg by mouth daily";
+  for (const s of ["Order", "Pharmacy label", "Chart"]) await paper(page, s, [`Samplatine ${d}`, `Lisinopril ${d}`]);
+  await expect(med(page, "samplatine")).toContainText("All say the same");
+  if (!(await page.getByLabel("Medicine lines, one on each row").isVisible())) await fold(page, "Add a paper");
+  await page.getByText("Order", { exact: true }).and(page.locator("label")).click(); await page.getByLabel("Medicine lines, one on each row").fill("Discontinue Samplatine"); await expect(page.getByText("samplatine, a name we don't know")).toBeVisible(); await expect(page.locator(".reads")).toContainText("stop");
+  await saved(page, () => page.getByRole("button", { name: /^Add to/ }).click());
+  await expect(med(page, "samplatine")).toContainText("The order says stop, and it is still on the chart."); await expect(med(page, "samplatine")).toContainText("To settle"); await expect(med(page, "lisinopril")).toContainText("All say the same"); await checkPage(page);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/stop-${page.viewportSize()!.width}.png`, fullPage: true });
+  await paper(page, "Order", ["Hold Otherbrand"]); await expect(page.getByText("All say the same")).toHaveCount(0); await expect(med(page, "lisinopril")).toContainText("may be about this one");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/unplaced-${page.viewportSize()!.width}.png`, fullPage: true });
+  expect(errors).toEqual([]);
+});
+
 test("every choice on the home page and the price page answers", async ({ page }) => {
   test.setTimeout(300_000); const errors = errorsOn(page); await page.goto("/");
   const pick = (label: string, v: number) => page.getByLabel(label, { exact: true }).selectOption(String(v));
@@ -114,6 +128,17 @@ test("each kind of list, each way to save it, and every time zone", async ({ pag
   }
   await expect(page.locator(".folk li")).toContainText("1 medicine"); await expect(page.locator(".folk li")).toContainText("Ready to sign");
   for (const zone of Object.keys(ZONES)) { await fold(page, "Change this home"); await page.getByLabel("Time zone").selectOption(zone); await page.getByLabel("Medication rounds").fill("7 am, 7 pm"); await saved(page, () => page.getByRole("button", { name: "Save home" }).click()); await expect(page.getByText("Rounds at 7 am, 7 pm.")).toBeVisible(); await fold(page, "Change this home"); await expect(page.getByLabel("Time zone")).toHaveValue(zone); await fold(page, "Change this home"); }
+});
+
+test("a chart export with a status for each medicine", async ({ page }) => {
+  await signUp(page); await addHome(page); const head = "Resident,Medication,Order Status,End Date,Prescriber", line = "by mouth every morning";
+  for (const [kind, rows] of [["Doctors' orders", ["Zoloft 50 mg", "Keppra 500 mg", "Aspirin 81 mg", "Lisinopril 10 mg"].map((m) => `Avery S.,${m} ${line},Active,,Dr. Example`)], ["Medicine chart", [`Avery S.,Zoloft 50 mg ${line},Active,,Dr. Example`, `Avery S.,Keppra 500 mg ${line},Discontinued,,Dr. Example`, `Avery S.,Aspirin 81 mg ${line},On Hold,,Dr. Example`, `Avery S.,Lisinopril 10 mg ${line},Pending,,Dr. Example`]]] as const) {
+    await fold(page, "Add a list for the whole home"); await page.getByLabel("What is in the list?").selectOption({ label: kind }); await page.getByLabel("The list, as a CSV file").setInputFiles(csv("chart.csv", [head, ...rows]));
+    await expect(page.getByText("Columns we don't read: Prescriber.")).toBeVisible();
+    if (kind === "Medicine chart") { await expect(page.getByText("1 stopped and 1 on hold, by the status in the file.")).toBeVisible(); await expect(page.getByText(/1 row: Its status is .Pending./)).toBeVisible(); await checkPage(page); await page.screenshot({ path: `test-results/status-${page.viewportSize()!.width}.png`, fullPage: true }); await page.getByLabel("Status, such as active").selectOption(""); await expect(page.getByText("No status column is chosen")).toBeVisible(); await page.getByLabel("Status, such as active").selectOption({ label: "Order Status" }); }
+    await page.getByRole("button", { name: "Save 4 lines" }).click(); await saved(page, () => page.getByRole("button", { name: "Show the home" }).click());
+  }
+  await page.getByRole("link", { name: "Avery S.", exact: true }).click(); await expect(page.getByText("One says stop and the other still has it as given.")).toBeVisible(); await expect(page.getByText("One says hold and the other doesn't.")).toBeVisible(); await expect(page.getByText(/Its status is .Pending./)).toBeVisible();
 });
 
 test("a colleague joins, may sign only when allowed, then reset, export and delete", async ({ page, browser }) => {

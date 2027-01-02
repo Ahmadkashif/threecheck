@@ -3,6 +3,8 @@ export function minuteAt(zone: string, now = new Date()): number {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now).map((x) => [x.type, x.value]));
   return Number(p.hour) * 60 + Number(p.minute);
 }
+/** The date at the home, as 2027-01-31. */
+export const dayAt = (zone: string, now = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 const minutes = (c: string) => Number(c.slice(0, 2)) * 60 + Number(c.slice(3));
 /** The next round after this minute of the day, and how long until then. Tomorrow's first round when today's are over. */
 export function nextRound(rounds: string[], at: number): { clock: string; wait: number } | null {
